@@ -30,12 +30,19 @@ class FaceDetector:
                 "Reinstall opencv-python."
             )
         self.cascade = cv2.CascadeClassifier(HAAR_CASCADE_PATH)
+        # CLAHE gives better local contrast than global equalizeHist
+        self._clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+
+    def preprocess(self, gray: np.ndarray) -> np.ndarray:
+        """Apply CLAHE contrast enhancement before detection."""
+        return self._clahe.apply(gray)
 
     def detect(self, frame_gray: np.ndarray) -> list[tuple]:
+        """Detect faces; scaleFactor 1.05 and minNeighbors 6 reduce false positives."""
         faces = self.cascade.detectMultiScale(
             frame_gray,
-            scaleFactor=1.1,
-            minNeighbors=5,
+            scaleFactor=1.05,   # was 1.1 — finer pyramid = more accurate
+            minNeighbors=6,     # was 5 — stricter = fewer false positives
             minSize=(60, 60),
             flags=cv2.CASCADE_SCALE_IMAGE,
         )
@@ -46,19 +53,52 @@ class FaceDetector:
 
 
 class EmotionAnalyser:
+    """
+    Wraps DeepFace emotion analysis with temporal averaging.
+
+    Accuracy improvements vs. the naive single-frame approach:
+      • align=True  — corrects head tilt before the CNN sees the face
+      • history_len — averages scores across recent frames to suppress
+                      per-frame noise and reduce flickering misclassifications
+    """
+
+    def __init__(self, history_len: int = 5):
+        self._history: list[dict] = []
+        self._history_len = history_len
+
     def analyse(self, face_roi_bgr: np.ndarray) -> dict | None:
         try:
             result = DeepFace.analyze(
                 face_roi_bgr,
                 actions=["emotion"],
                 enforce_detection=False,
+                align=True,         # face alignment improves CNN accuracy
                 silent=True,
             )
             if isinstance(result, list):
                 result = result[0]
-            return result.get("emotion", None)
+            scores = result.get("emotion", None)
         except Exception:
+            scores = None
+
+        if scores:
+            self._history.append(scores)
+            if len(self._history) > self._history_len:
+                self._history.pop(0)
+
+        if not self._history:
             return None
+
+        # Weighted average: more recent frames contribute more
+        weights = list(range(1, len(self._history) + 1))  # [1, 2, 3, …]
+        total_w = sum(weights)
+        averaged: dict[str, float] = {}
+        for emo in EMOTIONS:
+            averaged[emo] = (
+                sum(w * h.get(emo, 0.0) for w, h in zip(weights, self._history))
+                / total_w
+            )
+        return averaged
 
 
 def draw_rounded_rect(
@@ -195,14 +235,14 @@ class EmotionDetectionPipeline:
             self._update_fps()
 
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            gray_eq = cv2.equalizeHist(gray)
+            gray_clahe = self.face_detector.preprocess(gray)  # CLAHE enhancement
 
-            faces = self.face_detector.detect(gray_eq)
+            faces = self.face_detector.detect(gray_clahe)
 
             if self._frame_counter % ANALYSIS_EVERY_N_FRAMES == 0:
                 new_emotions = []
                 for (x, y, w, h) in faces:
-                    pad = int(0.1 * w)
+                    pad = int(0.25 * w)  # was 0.1 — more context improves accuracy
                     fx1 = max(0, x - pad)
                     fy1 = max(0, y - pad)
                     fx2 = min(frame.shape[1], x + w + pad)
@@ -259,7 +299,7 @@ class EmotionDetectionPipeline:
 
             cv2.imshow("Real-Time Emotion Detection", frame)
 
-            if cv2.waitKey(1) & 0xFF in (ord("q"), ord("Q"), 27):
+            if cv2.waitKey(5000) & 0xFF in (ord("q"), ord("Q"), 27):
                 print("[INFO] Exiting …")
                 break
 

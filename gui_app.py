@@ -385,13 +385,13 @@ class EmotionApp:
 
             # ---- Face detection + emotion analysis (every N frames) ----
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            gray_eq = cv2.equalizeHist(gray)
-            faces = self._face_detector.detect(gray_eq)
+            gray_clahe = self._face_detector.preprocess(gray)  # CLAHE enhancement
+            faces = self._face_detector.detect(gray_clahe)
 
             if self._frame_counter % ANALYSIS_EVERY_N_FRAMES == 0:
                 new_emotions: list[dict] = []
                 for (x, y, w, h) in faces:
-                    pad = int(0.1 * w)
+                    pad = int(0.25 * w)  # wider crop = more facial context
                     fx1 = max(0, x - pad)
                     fy1 = max(0, y - pad)
                     fx2 = min(frame.shape[1], x + w + pad)

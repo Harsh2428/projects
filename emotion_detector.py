@@ -30,7 +30,6 @@ class FaceDetector:
                 "Reinstall opencv-python."
             )
         self.cascade = cv2.CascadeClassifier(HAAR_CASCADE_PATH)
-        # CLAHE gives better local contrast than global equalizeHist
         self._clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
 
     def preprocess(self, gray: np.ndarray) -> np.ndarray:
@@ -41,7 +40,7 @@ class FaceDetector:
         """Detect faces; scaleFactor 1.05 and minNeighbors 6 reduce false positives."""
         faces = self.cascade.detectMultiScale(
             frame_gray,
-            scaleFactor=1.05,   # was 1.1 — finer pyramid = more accurate
+            scaleFactor=1.05,   
             minNeighbors=6,     # was 5 — stricter = fewer false positives
             minSize=(60, 60),
             flags=cv2.CASCADE_SCALE_IMAGE,
